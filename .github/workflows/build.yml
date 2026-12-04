@@ -20,9 +20,14 @@ on:
         description: "构建完成后发布到 Release"
         type: boolean
         default: true
-  schedule:
-    # 每周一 02:00 UTC（10:00 北京时间）自动跟一次上游
-    - cron: "0 2 * * 1"
+  # ⛔ schedule 已停用（2026-12-04 用户决定）
+  # 原因：重编改为「看上游到底修没修我们关心的 bug，由人判断后再手动触发」。
+  #      上游 fxfall/ZWRT 只有 master、无 tag/release、且近期提交量激增 30 倍，
+  #      无条件定时重编 = 自动吞下滚动 master 的回归风险（#51→#56 就是活例子）。
+  #      发现可用增量时，盯梢自动化只报告，不自行编译。
+  # 如需恢复，取消下面两行注释即可：
+  # schedule:
+  #   - cron: "0 2 * * 1"
 
 permissions:
   contents: write
