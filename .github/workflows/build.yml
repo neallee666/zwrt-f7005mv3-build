@@ -289,15 +289,41 @@ jobs:
       - name: Verify package manifest in built firmware
         run: |
           set -euo pipefail
-          # 从刚编出的 rootfs 里读 apk world（即最终固件实际装了什么包），
+          # 从刚编出的固件里读 apk world（即最终固件实际装了什么包），
           # 与「期望清单」比对：少任何一个关键包都直接 fail，避免刷机后才发现少了 NPU/加密/PON。
-          ROOTFS=$(find openwrt/bin/targets/zte/zx279133 -name 'root.squashfs' | head -1)
-          if [ -z "$ROOTFS" ]; then
-            echo "::error::未找到 root.squashfs，无法核对包清单"
+          #
+          # 🔴 12-04 修正（run#2 在此步失败）：root.squashfs 是「中间产物」，位于 build_dir/，
+          # 并不在 bin/targets/ 下 —— 该目录里只有最终产物：
+          #   *-squashfs-sysupgrade.bin  与  *-initramfs.itb
+          # sysupgrade.bin 是 tar 包，其 root 成员即 squashfs rootfs ⇒ 从它里面取 world。
+          # （该链路已在 PVE 上用旧固件实测：tar -xOf → unsquashfs -cat etc/apk/world ⇒ 260 条）
+          BIN_DIR=openwrt/bin/targets/zte/zx279133
+          SYSUP=$(ls "$BIN_DIR"/*squashfs-sysupgrade.bin 2>/dev/null | head -1 || true)
+          if [ -z "$SYSUP" ]; then
+            echo "::error::未找到 squashfs-sysupgrade.bin（目录 $BIN_DIR 下无产物）"
+            ls -lh "$BIN_DIR" 2>/dev/null || true
             exit 1
           fi
-          echo "rootfs: $ROOTFS"
-          unsquashfs -cat "$ROOTFS" etc/apk/world 2>/dev/null | sed 's/=.*//' | sort -u > /tmp/world.txt || true
+          echo "固件产物: $SYSUP"
+          MEMBER=$(tar tf "$SYSUP" 2>/dev/null | grep -E '(^|/)root$' | head -1 || true)
+          if [ -z "$MEMBER" ]; then
+            echo "::error::sysupgrade.bin 内找不到 root 成员，实际成员："
+            tar tf "$SYSUP" 2>/dev/null | head -20
+            exit 1
+          fi
+          echo "rootfs 成员: $MEMBER"
+          rm -f /tmp/root.squashfs
+          tar -xOf "$SYSUP" "$MEMBER" > /tmp/root.squashfs
+          unsquashfs -cat /tmp/root.squashfs etc/apk/world 2>/dev/null > /tmp/world.raw || true
+          # 兜底：若 tar 解出的不是 squashfs（极少见），退回 build_dir 里的中间产物
+          if [ ! -s /tmp/world.raw ]; then
+            RQ=$(find openwrt/build_dir -name 'root.squashfs' 2>/dev/null | head -1 || true)
+            if [ -n "$RQ" ]; then
+              echo "回退到 build_dir: $RQ"
+              unsquashfs -cat "$RQ" etc/apk/world 2>/dev/null > /tmp/world.raw || true
+            fi
+          fi
+          sed 's/=.*//' /tmp/world.raw 2>/dev/null | sed '/^$/d' | sort -u > /tmp/world.txt || true
           if [ ! -s /tmp/world.txt ]; then
             echo "::error::无法读取固件内 etc/apk/world"
             exit 1
