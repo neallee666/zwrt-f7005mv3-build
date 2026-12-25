@@ -153,30 +153,28 @@ jobs:
           K317=target/linux/zte/patches-7.3/317-netfilter-flowtable-sqm-learn.patch
 
           echo "=== BEFORE ==="
-          grep -n '^#define ZTE_OAF_MAX_DOMAINS' "$OAF"
-          grep -n '^+#define NF_SQM_MAX_DOMAINS' "$K317"
-          grep -n '^+static_assert(sizeof(struct nf_sqm_net)' "$K317"
+          grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
+          grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
+          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
 
           # 1) user-space writer limit 1536U -> 8192U
-          sed -i 's/^#define ZTE_OAF_MAX_DOMAINS\t1536U$/#define ZTE_OAF_MAX_DOMAINS\t8192U/' "$OAF"
+          sed -i -E 's/^(#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+)1536U/\18192U/' "$OAF"
 
           # 2) kernel fixed array NF_SQM_MAX_DOMAINS 1536 -> 8192
-          LN=$(grep -n '^+#define NF_SQM_MAX_DOMAINS' "$K317" | cut -d: -f1)
-          sed -i "${LN}s/1536/8192/" "$K317"
+          sed -i -E 's/^(\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+)1536$/\18192/' "$K317"
 
           # 3) static_assert 500000 -> 1200000 (8192*96B~=768KB)
-          AL=$(grep -n '^+static_assert(sizeof(struct nf_sqm_net)' "$K317" | cut -d: -f1)
-          sed -i "${AL}s/500000/1200000/" "$K317"
+          sed -i 's/static_assert(sizeof(struct nf_sqm_net) <= 500000);/static_assert(sizeof(struct nf_sqm_net) <= 1200000);/' "$K317"
 
           echo "=== AFTER ==="
-          grep -n '^#define ZTE_OAF_MAX_DOMAINS' "$OAF"
-          grep -n '^+#define NF_SQM_MAX_DOMAINS' "$K317"
-          grep -n '^+static_assert(sizeof(struct nf_sqm_net)' "$K317"
+          grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
+          grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
+          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
 
-          # 断言改动确实生效
-          grep -q 'ZTE_OAF_MAX_DOMAINS\t8192U' "$OAF" || { echo "::error::oaf_db.c 未改成功"; exit 1; }
-          grep -q '^+#define NF_SQM_MAX_DOMAINS\t\t8192$' "$K317" || { echo "::error::kernel 上限未改成功"; exit 1; }
-          grep -q '1200000' "$K317" || { echo "::error::static_assert 未改成功"; exit 1; }
+          # 断言改动确实生效（不依赖制表符）
+          grep -qE '#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+8192U' "$OAF" || { echo "::error::oaf_db.c 未改成功"; exit 1; }
+          grep -qE '^\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K317" || { echo "::error::kernel 上限未改成功"; exit 1; }
+          grep -q 'static_assert(sizeof(struct nf_sqm_net) <= 1200000)' "$K317" || { echo "::error::static_assert 未改成功"; exit 1; }
           echo "[OK] 三处修改全部生效"
 
       - name: Restore ccache
