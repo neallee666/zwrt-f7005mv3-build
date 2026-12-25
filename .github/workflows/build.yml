@@ -145,6 +145,40 @@ jobs:
 
           echo "[OK] 无本地改动、无额外文件，纯上游原版源码"
 
+      - name: Raise SQM domain limit 1536 -\> 8192
+        run: |
+          set -euo pipefail
+          cd openwrt
+          OAF=package/zte/sqm-npu-policy/src/oaf_db.c
+          K317=target/linux/zte/patches-7.3/317-netfilter-flowtable-sqm-learn.patch
+
+          echo "=== BEFORE ==="
+          grep -n '^#define ZTE_OAF_MAX_DOMAINS' "$OAF"
+          grep -n '^+#define NF_SQM_MAX_DOMAINS' "$K317"
+          grep -n '^+static_assert(sizeof(struct nf_sqm_net)' "$K317"
+
+          # 1) user-space writer limit 1536U -> 8192U
+          sed -i 's/^#define ZTE_OAF_MAX_DOMAINS\t1536U$/#define ZTE_OAF_MAX_DOMAINS\t8192U/' "$OAF"
+
+          # 2) kernel fixed array NF_SQM_MAX_DOMAINS 1536 -> 8192
+          LN=$(grep -n '^+#define NF_SQM_MAX_DOMAINS' "$K317" | cut -d: -f1)
+          sed -i "${LN}s/1536/8192/" "$K317"
+
+          # 3) static_assert 500000 -> 1200000 (8192*96B~=768KB)
+          AL=$(grep -n '^+static_assert(sizeof(struct nf_sqm_net)' "$K317" | cut -d: -f1)
+          sed -i "${AL}s/500000/1200000/" "$K317"
+
+          echo "=== AFTER ==="
+          grep -n '^#define ZTE_OAF_MAX_DOMAINS' "$OAF"
+          grep -n '^+#define NF_SQM_MAX_DOMAINS' "$K317"
+          grep -n '^+static_assert(sizeof(struct nf_sqm_net)' "$K317"
+
+          # 断言改动确实生效
+          grep -q 'ZTE_OAF_MAX_DOMAINS\t8192U' "$OAF" || { echo "::error::oaf_db.c 未改成功"; exit 1; }
+          grep -q '^+#define NF_SQM_MAX_DOMAINS\t\t8192$' "$K317" || { echo "::error::kernel 上限未改成功"; exit 1; }
+          grep -q '1200000' "$K317" || { echo "::error::static_assert 未改成功"; exit 1; }
+          echo "[OK] 三处修改全部生效"
+
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -266,9 +300,9 @@ jobs:
           echo "[OK] 关键链路包全部在位：${CRITICAL_PACKAGES}"
 
           # 构建前再校一次：feeds / defconfig 不得改动任何上游跟踪文件
-          DIRTY=$(git status --porcelain --untracked-files=no)
+          DIRTY=$(git status --porcelain --untracked-files=no | grep -vE 'oaf_db\.c|317-netfilter-flowtable-sqm-learn\.patch' || true)
           if [ -n "$DIRTY" ]; then
-            echo "::error::feeds/defconfig 阶段产生了源码改动，违反「只编译上游原版」约束"
+            echo "::error::feeds/defconfig 阶段产生了非预期源码改动"
             echo "$DIRTY"
             exit 1
           fi
