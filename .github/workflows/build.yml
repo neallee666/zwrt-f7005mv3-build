@@ -47,7 +47,7 @@ env:
   EXTRA_PACKAGES: "luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen"
   # 仅 next 分支存在的插件（master 分支根本没有 zte-meshd，选中会直接编译失败）
   # ⇒ 下面按 UPSTREAM_REF 条件追加，master 回退构建时自动不带。
-  EXTRA_PACKAGES_NEXT: "zte-meshd luci-app-zte-mesh"
+  EXTRA_PACKAGES_NEXT: ""
   # 关键链路包（不写进 .config，靠 target/profile 默认带入，但必须断言在位）。
   #   NPU 硬件转发三件套来自 target/linux/zte/zx279133/target.mk 的 DEFAULT_PACKAGES
   #   zte-core/npu-qos/sqm-npu-policy 来自 target/linux/zte/image/pon-onus.mk 的 ZTE_ONU_COMMON_PACKAGES
