@@ -145,37 +145,53 @@ jobs:
 
           echo "[OK] 无本地改动、无额外文件，纯上游原版源码"
 
-      - name: Raise SQM domain limit 1536 -\> 8192
+      - name: Raise SQM domain limit 1536 -> 8192
         run: |
           set -euo pipefail
           cd openwrt
           OAF=package/zte/sqm-npu-policy/src/oaf_db.c
           K317=target/linux/zte/patches-7.3/317-netfilter-flowtable-sqm-learn.patch
+          K727=target/linux/zte/patches-7.3/727-net-zx279133-sqm-queue-stats.patch
 
           echo "=== BEFORE ==="
           grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
           grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
           grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
+          grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K727" | head -1
+          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K727" | head -1
 
-          # 1) user-space writer limit 1536U -> 8192U
+          # ---- 1) 用户态写入上限 1536U -> 8192U ----
           sed -i -E 's/^(#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+)1536U/\18192U/' "$OAF"
 
-          # 2) kernel fixed array NF_SQM_MAX_DOMAINS 1536 -> 8192
+          # ---- 2) 内核定长数组 NF_SQM_MAX_DOMAINS 1536 -> 8192 ----
+          # 317 里这是「新建文件」的 hunk，该行整行内容带前导 "+"
           sed -i -E 's/^(\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+)1536$/\18192/' "$K317"
 
-          # 3) static_assert 500000 -> 1200000 (8192*96B~=768KB)
+          # ---- 3) static_assert 500000 -> 1200000 (8192 槽位) ----
           sed -i 's/static_assert(sizeof(struct nf_sqm_net) <= 500000);/static_assert(sizeof(struct nf_sqm_net) <= 1200000);/' "$K317"
+
+          # ---- 4) 同步下游补丁 727 的两处上下文 ----
+          # 727 的 hunk#1 与 hunk#5 的上下文行正好是上面改的两行（覆盖写法）：
+          #   " #define NF_SQM_MAX_DOMAINS  1536"      <- 上下文，需同步为 8192
+          #   "-static_assert(... <= 500000);"       <- 被替换行，需同步为 1200000
+          # 字面长度不变（1536->8192 同为 4 字符，500000->1200000 同为 7 字符），
+          # 所以 hunk 头行号一字不动；只改上下文内容即可命中。
+          python3 -c "import base64,sys;exec(base64.b64decode('aW1wb3J0IHN5cwpwID0gc3lzLmFyZ3ZbMV0KdCA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCmEgPSB0LmNvdW50KCcgI2RlZmluZSBORl9TUU1fTUFYX0RPTUFJTlNcdFx0MTUzNicpCmIgPSB0LmNvdW50KCctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUwMDAwMCk7JykKdCA9IHQucmVwbGFjZSgnICNkZWZpbmUgTkZfU1FNX01BWF9ET01BSU5TXHRcdDE1MzYnLAogICAgICAgICAgICAgICcgI2RlZmluZSBORl9TUU1fTUFYX0RPTUFJTlNcdFx0ODE5MicpCnQgPSB0LnJlcGxhY2UoJy1zdGF0aWNfYXNzZXJ0KHNpemVvZihzdHJ1Y3QgbmZfc3FtX25ldCkgPD0gNTAwMDAwKTsnLAogICAgICAgICAgICAgICctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDEyMDAwMDApOycpCm9wZW4ocCwgJ3cnLCBlbmNvZGluZz0ndXRmLTgnKS53cml0ZSh0KQpwcmludCgnWzcyN10gY29udGV4dCBzeW5jZWQ6IG1heF9kb21haW5zPSVkIGFzc2VydD0lZCcgJSAoYSwgYikpCmlmIGEgIT0gMSBvciBiICE9IDE6CiAgICByYWlzZSBTeXN0ZW1FeGl0KCdbNzI3XSBFUlJPUjogY29udGV4dCBzeW5jIGNvdW50IHVuZXhwZWN0ZWQgKGV4cGVjdCAxLzEpJykK').decode())" "$K727"
 
           echo "=== AFTER ==="
           grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
           grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
           grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
+          grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K727" | head -1
+          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K727" | head -1
 
-          # 断言改动确实生效（不依赖制表符）
+          # ---- 断言 ----
           grep -qE '#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+8192U' "$OAF" || { echo "::error::oaf_db.c 未改成功"; exit 1; }
           grep -qE '^\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K317" || { echo "::error::kernel 上限未改成功"; exit 1; }
           grep -q 'static_assert(sizeof(struct nf_sqm_net) <= 1200000)' "$K317" || { echo "::error::static_assert 未改成功"; exit 1; }
-          echo "[OK] 三处修改全部生效"
+          grep -qE '^ #define NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K727" || { echo "::error::727 max_domains 上下文未同步"; exit 1; }
+          grep -q '^-static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K727" || { echo "::error::727 断言上下文未同步"; exit 1; }
+          echo "[OK] 317 三处 + 727 两处上下文 全部生效"
 
       - name: Restore ccache
         uses: actions/cache@v4
