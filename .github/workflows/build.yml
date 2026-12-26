@@ -170,28 +170,36 @@ jobs:
           # ---- 3) static_assert 500000 -> 1200000 (8192 槽位) ----
           sed -i 's/static_assert(sizeof(struct nf_sqm_net) <= 500000);/static_assert(sizeof(struct nf_sqm_net) <= 1200000);/' "$K317"
 
-          # ---- 4) 同步下游补丁 727 的两处上下文 ----
-          # 727 的 hunk#1 与 hunk#5 的上下文行正好是上面改的两行（覆盖写法）：
-          #   " #define NF_SQM_MAX_DOMAINS  1536"      <- 上下文，需同步为 8192
-          #   "-static_assert(... <= 500000);"       <- 被替换行，需同步为 1200000
-          # 字面长度不变（1536->8192 同为 4 字符，500000->1200000 同为 7 字符），
-          # 所以 hunk 头行号一字不动；只改上下文内容即可命中。
-          python3 -c "import base64,sys;exec(base64.b64decode('aW1wb3J0IHN5cwpwID0gc3lzLmFyZ3ZbMV0KdCA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCmEgPSB0LmNvdW50KCcgI2RlZmluZSBORl9TUU1fTUFYX0RPTUFJTlNcdFx0MTUzNicpCmIgPSB0LmNvdW50KCctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUwMDAwMCk7JykKdCA9IHQucmVwbGFjZSgnICNkZWZpbmUgTkZfU1FNX01BWF9ET01BSU5TXHRcdDE1MzYnLAogICAgICAgICAgICAgICcgI2RlZmluZSBORl9TUU1fTUFYX0RPTUFJTlNcdFx0ODE5MicpCnQgPSB0LnJlcGxhY2UoJy1zdGF0aWNfYXNzZXJ0KHNpemVvZihzdHJ1Y3QgbmZfc3FtX25ldCkgPD0gNTAwMDAwKTsnLAogICAgICAgICAgICAgICctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDEyMDAwMDApOycpCm9wZW4ocCwgJ3cnLCBlbmNvZGluZz0ndXRmLTgnKS53cml0ZSh0KQpwcmludCgnWzcyN10gY29udGV4dCBzeW5jZWQ6IG1heF9kb21haW5zPSVkIGFzc2VydD0lZCcgJSAoYSwgYikpCmlmIGEgIT0gMSBvciBiICE9IDE6CiAgICByYWlzZSBTeXN0ZW1FeGl0KCdbNzI3XSBFUlJPUjogY29udGV4dCBzeW5jIGNvdW50IHVuZXhwZWN0ZWQgKGV4cGVjdCAxLzEpJykK').decode())" "$K727"
+          # ---- 4) 同步下游补丁 727 的三处 ----
+          # 727 的 hunk#1 与 hunk#5 覆盖了 317 写的同样两行。必须同时改三类行，否则
+          # 727 打上后会用【它自己的 +行】把 317 的改动冲掉：
+          #   (a) 上下文行 " #define NF_SQM_MAX_DOMAINS\t\t1536"  -> 8192
+          #   (b) 被删行   "-static_assert(... <= 500000);"       -> 1200000
+          #   (c) 新增行   "+static_assert(... <= 524288);"       -> 1200000   ★第5轮就是漏了这条
+          #       (c) 若不改，编译期生效的是 524288，而 8192 需 ~1.11MiB -> static_assert 必炸。
+          # 三处字面长度都保持不变，所以 hunk 头行号一字不动。
+          python3 -c "import base64,sys;exec(base64.b64decode('aW1wb3J0IHN5cwpwID0gc3lzLmFyZ3ZbMV0KdCA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCgojIC0tLSA3Mjcg6ZyA6KaB5ZCM5q2l55qE5LiJ5aSEIC0tLQojIChhKSDkuIrkuIvmlofooYw6ICAiICNkZWZpbmUgTkZfU1FNX01BWF9ET01BSU5TPFRBQj48VEFCPjE1MzYiCiMgKGIpIOiiq+abv+aNouihjDogICItc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUwMDAwMCk7IgojIChjKSDmlrDlop7ooYw6ICAgICIrc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUyNDI4OCk7IiAgIDwtLSDkuIrkuIDova7mvI/kuobov5nkuKoKT0xEX0EgPSAnICNkZWZpbmUgTkZfU1FNX01BWF9ET01BSU5TXHRcdDE1MzYnCk5FV19BID0gJyAjZGVmaW5lIE5GX1NRTV9NQVhfRE9NQUlOU1x0XHQ4MTkyJwpPTERfQiA9ICctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUwMDAwMCk7JwpORVdfQiA9ICctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDEyMDAwMDApOycKT0xEX0MgPSAnK3N0YXRpY19hc3NlcnQoc2l6ZW9mKHN0cnVjdCBuZl9zcW1fbmV0KSA8PSA1MjQyODgpOycKTkVXX0MgPSAnK3N0YXRpY19hc3NlcnQoc2l6ZW9mKHN0cnVjdCBuZl9zcW1fbmV0KSA8PSAxMjAwMDAwKTsnCgpjYSwgY2IsIGNjID0gdC5jb3VudChPTERfQSksIHQuY291bnQoT0xEX0IpLCB0LmNvdW50KE9MRF9DKQp0ID0gdC5yZXBsYWNlKE9MRF9BLCBORVdfQSkucmVwbGFjZShPTERfQiwgTkVXX0IpLnJlcGxhY2UoT0xEX0MsIE5FV19DKQpvcGVuKHAsICd3JywgZW5jb2Rpbmc9J3V0Zi04Jykud3JpdGUodCkKcHJpbnQoJ1s3MjddIHN5bmNlZCBjdHg9JWQgZGVsPSVkIGFkZD0lZCcgJSAoY2EsIGNiLCBjYykpCmlmIChjYSwgY2IsIGNjKSAhPSAoMSwgMSwgMSk6CiAgICByYWlzZSBTeXN0ZW1FeGl0KCdbNzI3XSBFUlJPUjogZXhwZWN0IDEvMS8xIGdvdCAlZC8lZC8lZCcgJSAoY2EsIGNiLCBjYykpCg==').decode())" "$K727"
 
           echo "=== AFTER ==="
           grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
           grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
           grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
           grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K727" | head -1
-          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K727" | head -1
+          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K727" | head -3
 
           # ---- 断言 ----
           grep -qE '#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+8192U' "$OAF" || { echo "::error::oaf_db.c 未改成功"; exit 1; }
           grep -qE '^\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K317" || { echo "::error::kernel 上限未改成功"; exit 1; }
           grep -q 'static_assert(sizeof(struct nf_sqm_net) <= 1200000)' "$K317" || { echo "::error::static_assert 未改成功"; exit 1; }
           grep -qE '^ #define NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K727" || { echo "::error::727 max_domains 上下文未同步"; exit 1; }
-          grep -q '^-static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K727" || { echo "::error::727 断言上下文未同步"; exit 1; }
-          echo "[OK] 317 三处 + 727 两处上下文 全部生效"
+          grep -q '^-static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K727" || { echo "::error::727 断言 -行 未同步"; exit 1; }
+          # 关键：727 的 +行 也必须同步，否则它会把 317 的 1200000 覆盖回 524288
+          if grep -q '^+static_assert(sizeof(struct nf_sqm_net) <= 524288);' "$K727"; then
+            echo "::error::727 断言 +行 仍是 524288，打补丁后会把上限覆盖回 524288，8192 必炸"
+            exit 1
+          fi
+          grep -q '^+static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K727" || { echo "::error::727 断言 +行 未同步为 1200000"; exit 1; }
+          echo "[OK] 317 三处 + 727 三处(-/+ 双写) 全部生效，最终编译态 assert=1200000"
 
       - name: Restore ccache
         uses: actions/cache@v4
