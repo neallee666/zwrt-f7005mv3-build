@@ -314,7 +314,11 @@ jobs:
           echo "[OK] 关键链路包全部在位：${CRITICAL_PACKAGES}"
 
           # 构建前再校一次：feeds / defconfig 不得改动任何上游跟踪文件
-          DIRTY=$(git status --porcelain --untracked-files=no | grep -vE 'oaf_db\.c|317-netfilter-flowtable-sqm-learn\.patch' || true)
+          # 白名单 = 本次 SQM 8192 任务允许改的三个文件：
+          #   oaf_db.c（用户态上限）
+          #   317-...patch（内核上限 + static_assert）
+          #   727-...patch（同步 317 改动后的上下文，否则 Hunk #1/#5 FAILED）
+          DIRTY=$(git status --porcelain --untracked-files=no | grep -vE 'oaf_db\.c|317-netfilter-flowtable-sqm-learn\.patch|727-net-zx279133-sqm-queue-stats\.patch' || true)
           if [ -n "$DIRTY" ]; then
             echo "::error::feeds/defconfig 阶段产生了非预期源码改动"
             echo "$DIRTY"
