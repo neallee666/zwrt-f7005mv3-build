@@ -12,10 +12,10 @@ on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: "上游 fxfall/ZWRT 的分支或提交 SHA（next = ZWRT v4.0/ZFP V4.0 主线；master = 旧基线，回退时显式填 master）"
+        description: "上游 fxfall/ZWRT 的分支或提交 SHA（master = NNP 唯一主线；next/nnp 已退役删除）"
         type: string
         required: true
-        default: next
+        default: master
       release:
         description: "构建完成后发布到 Release"
         type: boolean
@@ -45,16 +45,16 @@ env:
   #   故意不上 luci-app-dae：它会 select dae-geoip / dae-geosite，而这两个包依赖 feeds
   #   里并不存在的 v2ray-geoip / v2ray-geosite，选中后必然编不过
   EXTRA_PACKAGES: "luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen"
-  # 仅 next 分支存在的插件（master 分支根本没有 zte-meshd，选中会直接编译失败）
-  # ⇒ 下面按 UPSTREAM_REF 条件追加，master 回退构建时自动不带。
+  # 仅旧 next 分支存在的插件（master 已退役 next，此集合为空）
+  # ⇒ 下面按 UPSTREAM_REF 条件追加，当前为空，无影响。
   EXTRA_PACKAGES_NEXT: ""
   # 关键链路包（不写进 .config，靠 target/profile 默认带入，但必须断言在位）。
-  #   NPU 硬件转发三件套来自 target/linux/zte/zx279133/target.mk 的 DEFAULT_PACKAGES
+  #   kmod-nnp + nnp-firmware 来自 target/linux/zte/Makefile 的 DEFAULT_PACKAGES（NNP 唯一栈）
   #   zte-core/npu-qos/sqm-npu-policy 来自 target/linux/zte/image/pon-onus.mk 的 ZTE_ONU_COMMON_PACKAGES
-  #   kmod-npu-tun 由 luci-app-prism 的 DEPENDS (+TARGET_zte:kmod-npu-tun) 传递带入
+  #   luci-app-prism 依赖 +TARGET_zte:kmod-nnp（NNP 内置 TUN/FakeIP 硬件分流）
   #   zx-sec-ctl 提供 BTTL SEC 硬件加密控制台
   # 一旦上游改默认包列表，这些会静默消失 ⇒ 这里逐个断言，缺一个直接 fail。
-  CRITICAL_PACKAGES: "kmod-zte-npu kmod-npu-tun kmod-zte-fnoffload kmod-zte-direct-ge kmod-zte-npu-pon zte-core zx-sec-ctl npu-qos sqm-npu-policy zte-pon-tools luci-app-zte-pon luci-app-zte-sqm"
+  CRITICAL_PACKAGES: "kmod-nnp nnp-firmware zte-core zx-sec-ctl npu-qos sqm-npu-policy zte-pon-tools luci-app-zte-pon luci-app-zte-sqm"
 
 jobs:
   build:
@@ -145,61 +145,37 @@ jobs:
 
           echo "[OK] 无本地改动、无额外文件，纯上游原版源码"
 
-      - name: Raise SQM domain limit 1536 -> 8192
+      - name: Raise SQM domain limit 1536 -> 8192 (NNP master)
         run: |
           set -euo pipefail
           cd openwrt
           OAF=package/zte/sqm-npu-policy/src/oaf_db.c
           K317=target/linux/zte/patches-7.3/317-netfilter-flowtable-sqm-learn.patch
-          K727=target/linux/zte/patches-7.3/727-net-zx279133-sqm-queue-stats.patch
 
           echo "=== BEFORE ==="
           grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
           grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
           grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
-          grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K727" | head -1
-          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K727" | head -1
 
+          # NNP master 已退役 727-...sqm-queue-stats.patch；317 的 static_assert 为 524288
           # ---- 1) 用户态写入上限 1536U -> 8192U ----
           sed -i -E 's/^(#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+)1536U/\18192U/' "$OAF"
 
-          # ---- 2) 内核定长数组 NF_SQM_MAX_DOMAINS 1536 -> 8192 ----
-          # 317 里这是「新建文件」的 hunk，该行整行内容带前导 "+"
+          # ---- 2) 内核定长数组 1536 -> 8192（317 新建文件 +行）----
           sed -i -E 's/^(\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+)1536$/\18192/' "$K317"
 
-          # ---- 3) static_assert 500000 -> 1200000 (8192 槽位) ----
-          sed -i 's/static_assert(sizeof(struct nf_sqm_net) <= 500000);/static_assert(sizeof(struct nf_sqm_net) <= 1200000);/' "$K317"
-
-          # ---- 4) 同步下游补丁 727 的三处 ----
-          # 727 的 hunk#1 与 hunk#5 覆盖了 317 写的同样两行。必须同时改三类行，否则
-          # 727 打上后会用【它自己的 +行】把 317 的改动冲掉：
-          #   (a) 上下文行 " #define NF_SQM_MAX_DOMAINS\t\t1536"  -> 8192
-          #   (b) 被删行   "-static_assert(... <= 500000);"       -> 1200000
-          #   (c) 新增行   "+static_assert(... <= 524288);"       -> 1200000   ★第5轮就是漏了这条
-          #       (c) 若不改，编译期生效的是 524288，而 8192 需 ~1.11MiB -> static_assert 必炸。
-          # 三处字面长度都保持不变，所以 hunk 头行号一字不动。
-          python3 -c "import base64,sys;exec(base64.b64decode('aW1wb3J0IHN5cwpwID0gc3lzLmFyZ3ZbMV0KdCA9IG9wZW4ocCwgZW5jb2Rpbmc9J3V0Zi04JykucmVhZCgpCgojIC0tLSA3Mjcg6ZyA6KaB5ZCM5q2l55qE5LiJ5aSEIC0tLQojIChhKSDkuIrkuIvmlofooYw6ICAiICNkZWZpbmUgTkZfU1FNX01BWF9ET01BSU5TPFRBQj48VEFCPjE1MzYiCiMgKGIpIOiiq+abv+aNouihjDogICItc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUwMDAwMCk7IgojIChjKSDmlrDlop7ooYw6ICAgICIrc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUyNDI4OCk7IiAgIDwtLSDkuIrkuIDova7mvI/kuobov5nkuKoKT0xEX0EgPSAnICNkZWZpbmUgTkZfU1FNX01BWF9ET01BSU5TXHRcdDE1MzYnCk5FV19BID0gJyAjZGVmaW5lIE5GX1NRTV9NQVhfRE9NQUlOU1x0XHQ4MTkyJwpPTERfQiA9ICctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDUwMDAwMCk7JwpORVdfQiA9ICctc3RhdGljX2Fzc2VydChzaXplb2Yoc3RydWN0IG5mX3NxbV9uZXQpIDw9IDEyMDAwMDApOycKT0xEX0MgPSAnK3N0YXRpY19hc3NlcnQoc2l6ZW9mKHN0cnVjdCBuZl9zcW1fbmV0KSA8PSA1MjQyODgpOycKTkVXX0MgPSAnK3N0YXRpY19hc3NlcnQoc2l6ZW9mKHN0cnVjdCBuZl9zcW1fbmV0KSA8PSAxMjAwMDAwKTsnCgpjYSwgY2IsIGNjID0gdC5jb3VudChPTERfQSksIHQuY291bnQoT0xEX0IpLCB0LmNvdW50KE9MRF9DKQp0ID0gdC5yZXBsYWNlKE9MRF9BLCBORVdfQSkucmVwbGFjZShPTERfQiwgTkVXX0IpLnJlcGxhY2UoT0xEX0MsIE5FV19DKQpvcGVuKHAsICd3JywgZW5jb2Rpbmc9J3V0Zi04Jykud3JpdGUodCkKcHJpbnQoJ1s3MjddIHN5bmNlZCBjdHg9JWQgZGVsPSVkIGFkZD0lZCcgJSAoY2EsIGNiLCBjYykpCmlmIChjYSwgY2IsIGNjKSAhPSAoMSwgMSwgMSk6CiAgICByYWlzZSBTeXN0ZW1FeGl0KCdbNzI3XSBFUlJPUjogZXhwZWN0IDEvMS8xIGdvdCAlZC8lZC8lZCcgJSAoY2EsIGNiLCBjYykpCg==').decode())" "$K727"
+          # ---- 3) static_assert 524288 -> 1200000（8192 槽位约 1.11MiB）----
+          sed -i 's/static_assert(sizeof(struct nf_sqm_net) <= 524288);/static_assert(sizeof(struct nf_sqm_net) <= 1200000);/' "$K317"
 
           echo "=== AFTER ==="
           grep -n 'ZTE_OAF_MAX_DOMAINS' "$OAF" | head -1
           grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K317" | head -1
           grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K317" | head -1
-          grep -n 'NF_SQM_MAX_DOMAINS[[:space:]]' "$K727" | head -1
-          grep -n 'static_assert(sizeof(struct nf_sqm_net)' "$K727" | head -3
 
-          # ---- 断言 ----
           grep -qE '#define[[:space:]]+ZTE_OAF_MAX_DOMAINS[[:space:]]+8192U' "$OAF" || { echo "::error::oaf_db.c 未改成功"; exit 1; }
           grep -qE '^\+#define[[:space:]]+NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K317" || { echo "::error::kernel 上限未改成功"; exit 1; }
-          grep -q 'static_assert(sizeof(struct nf_sqm_net) <= 1200000)' "$K317" || { echo "::error::static_assert 未改成功"; exit 1; }
-          grep -qE '^ #define NF_SQM_MAX_DOMAINS[[:space:]]+8192$' "$K727" || { echo "::error::727 max_domains 上下文未同步"; exit 1; }
-          grep -q '^-static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K727" || { echo "::error::727 断言 -行 未同步"; exit 1; }
-          # 关键：727 的 +行 也必须同步，否则它会把 317 的 1200000 覆盖回 524288
-          if grep -q '^+static_assert(sizeof(struct nf_sqm_net) <= 524288);' "$K727"; then
-            echo "::error::727 断言 +行 仍是 524288，打补丁后会把上限覆盖回 524288，8192 必炸"
-            exit 1
-          fi
-          grep -q '^+static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K727" || { echo "::error::727 断言 +行 未同步为 1200000"; exit 1; }
-          echo "[OK] 317 三处 + 727 三处(-/+ 双写) 全部生效，最终编译态 assert=1200000"
+          grep -q '+static_assert(sizeof(struct nf_sqm_net) <= 1200000);' "$K317" || { echo "::error::317 static_assert 未改成功"; exit 1; }
+          echo "[OK] NNP master: oaf_db.c + 317 两处锚点全部生效，最终 assert=1200000"
 
       - name: Restore ccache
         uses: actions/cache@v4
@@ -322,11 +298,10 @@ jobs:
           echo "[OK] 关键链路包全部在位：${CRITICAL_PACKAGES}"
 
           # 构建前再校一次：feeds / defconfig 不得改动任何上游跟踪文件
-          # 白名单 = 本次 SQM 8192 任务允许改的三个文件：
+          # 白名单 = NNP master 上 SQM 8192 允许改的两个文件：
           #   oaf_db.c（用户态上限）
-          #   317-...patch（内核上限 + static_assert）
-          #   727-...patch（同步 317 改动后的上下文，否则 Hunk #1/#5 FAILED）
-          DIRTY=$(git status --porcelain --untracked-files=no | grep -vE 'oaf_db\.c|317-netfilter-flowtable-sqm-learn\.patch|727-net-zx279133-sqm-queue-stats\.patch' || true)
+          #   317-...patch（内核上限 + static_assert；727 已随老栈退役）
+          DIRTY=$(git status --porcelain --untracked-files=no | grep -vE 'oaf_db\.c|317-netfilter-flowtable-sqm-learn\.patch' || true)
           if [ -n "$DIRTY" ]; then
             echo "::error::feeds/defconfig 阶段产生了非预期源码改动"
             echo "$DIRTY"
@@ -334,7 +309,7 @@ jobs:
           fi
 
           echo "=== 关键配置 ==="
-          grep -E "^CONFIG_(PACKAGE_kmod-zte-npu|PACKAGE_kmod-zte-npu-pon|PACKAGE_kmod-zte-direct-ge|PACKAGE_zte-core|PACKAGE_zte-pon-tools|PACKAGE_npu-qos|PACKAGE_luci-app-zte-pon|PACKAGE_luci-app-zte-iptv|PACKAGE_zte-iptv-|PACKAGE_luci-app-prism|PACKAGE_luci-app-flowproxy|PACKAGE_dae|PACKAGE_luci-app-dae|CCACHE)" .config || true
+          grep -E "^CONFIG_(PACKAGE_kmod-nnp|PACKAGE_nnp-firmware|PACKAGE_zte-core|PACKAGE_zte-pon-tools|PACKAGE_npu-qos|PACKAGE_luci-app-zte-pon|PACKAGE_luci-app-zte-iptv|PACKAGE_zte-iptv-|PACKAGE_luci-app-prism|PACKAGE_luci-app-flowproxy|PACKAGE_dae|PACKAGE_luci-app-lumen|PACKAGE_luci-app-lumen|CCACHE)" .config || true
 
       - name: Download packages
         working-directory: openwrt
