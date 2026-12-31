@@ -44,7 +44,7 @@ env:
   #   dae 编上游树内版 package/network/services/dae（2.1.1）；mcfast 编 package/network/services/mcfast
   #   故意不上 luci-app-dae：它会 select dae-geoip / dae-geosite，而这两个包依赖 feeds
   #   里并不存在的 v2ray-geoip / v2ray-geosite，选中后必然编不过
-  EXTRA_PACKAGES: "luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen"
+  EXTRA_PACKAGES: "luci-app-zte-iptv zte-iptv-omcproxy zte-iptv-msd luci-app-prism luci-app-flowproxy dae mcfast luci-app-lumen kmod-wireguard wireguard-tools luci-proto-wireguard kmod-nft-fullcone curl iputils-arping luci-app-package-manager luci-i18n-package-manager-zh-cn luci-i18n-base-zh-cn luci-i18n-firewall-zh-cn luci-i18n-zte-iptv-zh-cn luci-i18n-flowproxy-zh-cn"
   # 仅旧 next 分支存在的插件（master 已退役 next，此集合为空）
   # ⇒ 下面按 UPSTREAM_REF 条件追加，当前为空，无影响。
   EXTRA_PACKAGES_NEXT: ""
